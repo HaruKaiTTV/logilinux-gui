@@ -104,17 +104,26 @@ LogiLinuxDevice logilinux_find_device(LogiLinuxLibrary lib, DeviceType type) {
   try {
     auto wrapper = static_cast<LibraryWrapper *>(lib);
 
-    // Check if we already have this device cached
+    // Refresh discovery before using the type cache. A USB reconnect can
+    // assign a different hidraw path while keeping the same device type.
+    wrapper->devices = wrapper->lib->discoverDevices();
+    LogiLinux::DevicePtr current_device;
+    for (const auto &candidate : wrapper->devices) {
+      if (candidate->getType() == convert_to_cpp_device_type(type)) {
+        current_device = candidate;
+        break;
+      }
+    }
+
     auto cached = wrapper->device_cache.find(type);
     LogiLinux::DevicePtr device;
 
-    if (cached != wrapper->device_cache.end()) {
-      // Reuse cached device
+    if (cached != wrapper->device_cache.end() && current_device &&
+        cached->second->getInfo().device_path == current_device->getInfo().device_path) {
       device = cached->second;
       std::cerr << "🔧 Reusing cached device for type " << type << std::endl;
     } else {
-      // Find and cache the device
-      device = wrapper->lib->findDevice(convert_to_cpp_device_type(type));
+      device = current_device;
       if (!device) {
         return nullptr;
       }

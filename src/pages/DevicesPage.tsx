@@ -721,6 +721,9 @@ export function DevicesPage() {
     if (event.type === "DeviceConnected") {
       console.log('🔌 Device connected, reloading mappings...');
       console.log('📋 Current mappings before reload:', buttonMappingsRef.current);
+      // The new USB instance has an empty LCD state even though the mappings
+      // in memory are unchanged, so force the image sync to run again.
+      lastSyncedMappingsRef.current = '';
       // Reload device list and wait for it
       await discoverDevices();
       // Small delay to ensure state updates
@@ -734,6 +737,7 @@ export function DevicesPage() {
     
     if (event.type === "DeviceDisconnected") {
       console.log('🔌 Device disconnected');
+      lastSyncedMappingsRef.current = '';
       await discoverDevices();
       return;
     }

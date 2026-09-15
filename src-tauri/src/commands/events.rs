@@ -20,7 +20,8 @@ pub enum DeviceEvent {
 #[tauri::command]
 pub async fn start_device_monitoring(app: AppHandle) -> Result<(), String> {
     std::thread::spawn(move || {
-        let mut monitored_device_keys = std::collections::HashSet::new();
+        let mut monitored_devices: std::collections::HashMap<String, logilinux::Device> =
+            std::collections::HashMap::new();
 
         loop {
             let lib = match logilinux::Library::new() {
@@ -44,14 +45,19 @@ pub async fn start_device_monitoring(app: AppHandle) -> Result<(), String> {
             log::debug!(
                 "🔍 Monitoring loop: Discovered {} device(s), currently monitoring {}",
                 all_devices.len(),
-                monitored_device_keys.len()
+                monitored_devices.len()
             );
 
             let mut device_types_to_monitor = std::collections::HashSet::new();
             let mut currently_connected_keys = std::collections::HashSet::new();
 
             for dev in &all_devices {
-                let device_key = format!("{}:{}", dev.vendor_id, dev.product_id);
+                // Include the device path so unplug/replug is detected even
+                // when the kernel assigns the same vendor/product IDs.
+                let device_key = format!(
+                    "{}:{}:{}",
+                    dev.vendor_id, dev.product_id, dev.device_path
+                );
                 log::debug!(
                     "   Found device: {} (type: {:?})",
                     device_key,
@@ -62,14 +68,18 @@ pub async fn start_device_monitoring(app: AppHandle) -> Result<(), String> {
             }
 
             // Detect disconnected devices
-            let disconnected_devices: Vec<String> = monitored_device_keys
-                .difference(&currently_connected_keys)
+            let disconnected_devices: Vec<String> = monitored_devices
+                .keys()
+                .filter(|key| !currently_connected_keys.contains(*key))
                 .cloned()
                 .collect();
 
             for device_key in disconnected_devices {
                 log::info!("🔌 Device disconnected: {}", device_key);
-                monitored_device_keys.remove(&device_key);
+                if let Some(device) = monitored_devices.remove(&device_key) {
+                    device.grab_exclusive(false);
+                    device.stop_monitoring();
+                }
                 // Emit disconnection event
                 let _ = app.emit(
                     "device-event",
@@ -82,7 +92,7 @@ pub async fn start_device_monitoring(app: AppHandle) -> Result<(), String> {
             let mut new_devices_found = false;
 
             for (device_key, device_type) in device_types_to_monitor {
-                if monitored_device_keys.contains(&device_key) {
+                if monitored_devices.contains_key(&device_key) {
                     log::debug!("   ⏭️ Skipping already monitored device: {}", device_key);
                     continue;
                 }
@@ -244,15 +254,20 @@ pub async fn start_device_monitoring(app: AppHandle) -> Result<(), String> {
                         );
                     }
 
-                    monitored_device_keys.insert(device_key.clone());
+                    monitored_devices.insert(device_key.clone(), device);
+                    let _ = app.emit(
+                        "device-event",
+                        &DeviceEvent::DeviceConnected {
+                            device_path: device_key.clone(),
+                        },
+                    );
                     log::info!(
                         "   📝 Added {} to monitored devices (total: {})",
                         device_key,
-                        monitored_device_keys.len()
+                        monitored_devices.len()
                     );
                     new_devices_found = true;
 
-                    std::mem::forget(device);
                 } else {
                     log::warn!("⚠️ Could not find device for key: {}", device_key);
                 }
