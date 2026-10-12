@@ -1,3 +1,7 @@
 # Logitech MX Creative Console / MX Keypad and MX Dialpad hidraw access.
 KERNEL=="hidraw*", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c354", MODE="0660", GROUP="input", TAG+="uaccess"
 KERNEL=="hidraw*", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="bc00", MODE="0660", GROUP="input", TAG+="uaccess"
+
+# The dialpad driver reads evdev, including Bluetooth devices which have no
+# USB idVendor/idProduct attributes. Match the input device's own IDs.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="046d", ATTRS{id/product}=="bc00", MODE="0660", GROUP="input", TAG+="uaccess"

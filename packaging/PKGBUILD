@@ -10,5 +10,6 @@ source=()
 package() {
   install -Dm755 "$startdir/.stage/logilinux-gui" "$pkgdir/usr/bin/logilinux-gui"
   install -Dm755 "$startdir/.stage/liblogilinux-ffi.so" "$pkgdir/usr/lib/liblogilinux-ffi.so"
+  cp -P "$startdir/.stage/"liblogilinux.so* "$pkgdir/usr/lib/"
   install -Dm644 "$startdir/../udev/50-logi-mx-creative-console-user.rules" "$pkgdir/usr/lib/udev/rules.d/50-logi-mx-creative-console-user.rules"
 }

@@ -2,7 +2,9 @@
 set -Eeuo pipefail
 
 export GDK_BACKEND="${GDK_BACKEND:-x11}"
-export WEBKIT_DISABLE_COMPOSITING_MODE="${WEBKIT_DISABLE_COMPOSITING_MODE:-1}"
+# Avoid WebKit's DMA-BUF renderer on NVIDIA while retaining compositing.
+export WEBKIT_DISABLE_COMPOSITING_MODE="${WEBKIT_DISABLE_COMPOSITING_MODE:-0}"
+export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
 
 if command -v pacman >/dev/null 2>&1 && ! command -v ydotool >/dev/null 2>&1; then
     echo "Installing required dependency: ydotool"
@@ -28,7 +30,7 @@ if command -v makepkg >/dev/null 2>&1; then
     if [[ -x "$APP_BINARY" && -f "$FFI_LIB_DIR/liblogilinux-ffi.so" ]]; then
         mkdir -p packaging/.stage
         cp "$APP_BINARY" packaging/.stage/logilinux-gui
-        cp "$FFI_LIB_DIR/liblogilinux-ffi.so" packaging/.stage/liblogilinux-ffi.so
+        cp -P "$FFI_LIB_DIR"/liblogilinux*.so* packaging/.stage/
         (cd packaging && makepkg -f --noconfirm)
         rm -rf packaging/.stage
         echo "Arch package created in packaging/"
