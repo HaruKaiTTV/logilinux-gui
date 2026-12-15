@@ -368,8 +368,6 @@ bool logilinux_device_set_key_image(LogiLinuxDevice device, int key_index,
     // Convert C array to std::vector
     std::vector<uint8_t> jpeg_vec(jpeg_data, jpeg_data + jpeg_size);
 
-    std::cerr << "Setting key " << key_index << " image (" << jpeg_size
-              << " bytes)" << std::endl;
     bool result = keypad->setKeyImage(key_index, jpeg_vec);
 
     if (!result) {
@@ -383,6 +381,47 @@ bool logilinux_device_set_key_image(LogiLinuxDevice device, int key_index,
     return false;
   } catch (...) {
     std::cerr << "Unknown exception in logilinux_device_set_key_image"
+              << std::endl;
+    return false;
+  }
+}
+
+bool logilinux_device_set_screen_image(LogiLinuxDevice device,
+                                       const uint8_t *jpeg_data,
+                                       size_t jpeg_size) {
+  if (!device || !jpeg_data || jpeg_size == 0) {
+    std::cerr << "logilinux_device_set_screen_image: invalid parameters"
+              << std::endl;
+    return false;
+  }
+
+  try {
+    auto wrapper = static_cast<DeviceWrapper *>(device);
+    auto *keypad =
+        dynamic_cast<LogiLinux::MXKeypadDevice *>(wrapper->device.get());
+
+    if (!keypad) {
+      std::cerr
+          << "logilinux_device_set_screen_image: device is not an MXKeypadDevice"
+          << std::endl;
+      return false;
+    }
+
+    std::vector<uint8_t> jpeg_vec(jpeg_data, jpeg_data + jpeg_size);
+    bool result = keypad->setScreenImage(jpeg_vec);
+
+    if (!result) {
+      std::cerr << "Failed to set full screen image (" << jpeg_size
+                << " bytes)" << std::endl;
+    }
+
+    return result;
+  } catch (const std::exception &e) {
+    std::cerr << "Exception in logilinux_device_set_screen_image: " << e.what()
+              << std::endl;
+    return false;
+  } catch (...) {
+    std::cerr << "Unknown exception in logilinux_device_set_screen_image"
               << std::endl;
     return false;
   }

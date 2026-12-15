@@ -6,6 +6,7 @@ import { DeviceConfigPage } from "./DeviceConfigPage";
 import { CustomActionsPage } from "./CustomActionsPage";
 import logiLogo from "../assets/logilogo.svg";
 import { WindowControls } from "../components/WindowControls";
+import { syncKeypadScreen } from "../lib/keypadDisplay";
 
 interface DeviceInfo {
   id: string;
@@ -82,6 +83,7 @@ export function DevicesPage() {
   const settingsDropdownRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dialSensitivityRef = useRef(dialSensitivity);
+  const devicesRef = useRef<DeviceInfo[]>([]);
   const buttonMappingsRef = useRef<ButtonMapping>({});
   const keypadMappingsRef = useRef<ButtonMapping>({});
   const dialpadMappingsRef = useRef<ButtonMapping>({});
@@ -93,11 +95,15 @@ export function DevicesPage() {
   const [imageLibrary, setImageLibrary] = useState<KeypadImage[]>([]);
   const [tileImageMappings, setTileImageMappings] = useState<TileImageMapping>({});
   const [activeApp, setActiveApp] = useState("All Apps");
+  const [activePage, setActivePage] = useState<number>(() => {
+    const saved = parseInt(localStorage.getItem("active-page-All Apps") || "1", 10);
+    return !isNaN(saved) && saved >= 1 && saved <= 5 ? saved : 1;
+  });
   const activeAppRef = useRef("All Apps");
   const appSwitchDebounceRef = useRef<number | null>(null);
-  const blankImageCacheRef = useRef<string | null>(null);
-  const lastSyncedMappingsRef = useRef<string>("");  // Track last synced state as JSON string
+  const lastSyncedMappingsRef = useRef<TileImageMapping | null>(null); // null forces a full sync
   const imageSyncQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const syncGenerationRef = useRef(0);
   
   // Throttle rotation updates for performance
   const rotationFrameRef = useRef<number | null>(null);
@@ -121,6 +127,10 @@ export function DevicesPage() {
   useEffect(() => {
     activeAppRef.current = activeApp;
   }, [activeApp]);
+
+  useEffect(() => {
+    devicesRef.current = devices;
+  }, [devices]);
   
   // Cleanup rotation animation frame on unmount
   useEffect(() => {
@@ -179,171 +189,24 @@ export function DevicesPage() {
     return () => clearInterval(interval);
   }, [activeApp]);
 
-  // Helper function to create a blank image
-  const createBlankImage = (): string => {
-    // Return cached blank image if available
-    if (blankImageCacheRef.current) {
-      return blankImageCacheRef.current;
-    }
-    
-    const canvas = document.createElement('canvas');
-    canvas.width = 118;
-    canvas.height = 118;
-    const ctx = canvas.getContext('2d');
-    
-    if (!ctx) return '';
-
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(0, 0, 118, 118);
-    const blankImage = canvas.toDataURL('image/jpeg', 0.85);
-    
-    // Cache for future use
-    blankImageCacheRef.current = blankImage;
-    return blankImage;
-  };
-
-  // Helper function to convert image to keypad format
-  const convertImageToKeypadFormat = async (base64Image: string): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        canvas.width = 118;
-        canvas.height = 118;
-        const ctx = canvas.getContext('2d');
-        
-        if (!ctx) {
-          reject(new Error('Failed to get canvas context'));
-          return;
-        }
-
-        ctx.drawImage(img, 0, 0, 118, 118);
-
-        canvas.toBlob(
-          (blob) => {
-            if (!blob) {
-              reject(new Error('Failed to convert to JPEG'));
-              return;
-            }
-
-            const reader = new FileReader();
-            reader.onloadend = () => {
-              const result = reader.result as string;
-              const base64 = result.split(',')[1];
-              resolve(base64);
-            };
-            reader.onerror = reject;
-            reader.readAsDataURL(blob);
-          },
-          'image/jpeg',
-          0.85
-        );
-      };
-      img.onerror = reject;
-      img.src = base64Image;
-    });
-  };
-
-  // Helper function to slice multi-tile images
-  const sliceImageForTile = async (
-    base64Image: string,
-    row: number,
-    col: number,
-    totalRows: number,
-    totalCols: number
-  ): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        canvas.width = 118;
-        canvas.height = 118;
-        const ctx = canvas.getContext('2d');
-        
-        if (!ctx) {
-          reject(new Error('Failed to get canvas context'));
-          return;
-        }
-
-        const sourceWidth = img.width / totalCols;
-        const sourceHeight = img.height / totalRows;
-        const sourceX = col * sourceWidth;
-        const sourceY = row * sourceHeight;
-
-        ctx.drawImage(
-          img,
-          sourceX, sourceY, sourceWidth, sourceHeight,
-          0, 0, 118, 118
-        );
-
-        canvas.toBlob(
-          (blob) => {
-            if (!blob) {
-              reject(new Error('Failed to convert to JPEG'));
-              return;
-            }
-
-            const reader = new FileReader();
-            reader.onloadend = () => {
-              const result = reader.result as string;
-              const base64 = result.split(',')[1];
-              resolve(base64);
-            };
-            reader.onerror = reject;
-            reader.readAsDataURL(blob);
-          },
-          'image/jpeg',
-          0.85
-        );
-      };
-      img.onerror = reject;
-      img.src = base64Image;
-    });
-  };
-
-  // Send image to physical device
-  const sendImageToDevice = async (
-    keyIndex: number,
-    image: KeypadImage,
-    slicePosition?: { row: number; col: number; rows: number; cols: number }
-  ) => {
-    try {
-      let jpegBase64: string;
-      
-      if (slicePosition) {
-        jpegBase64 = await sliceImageForTile(
-          image.base64,
-          slicePosition.row,
-          slicePosition.col,
-          slicePosition.rows,
-          slicePosition.cols
-        );
-      } else {
-        jpegBase64 = await convertImageToKeypadFormat(image.base64);
-      }
-      
-      await invoke('set_key_image', {
-        keyIndex,
-        jpegBase64
-      });
-      
-      console.log(`✅ Image sent to device key ${keyIndex}`);
-    } catch (error) {
-      console.error(`Failed to send image to device key ${keyIndex}:`, error);
-    }
+  const getSavedActivePage = (app: string): number => {
+    const saved = parseInt(localStorage.getItem(`active-page-${app}`) || "1", 10);
+    return !isNaN(saved) && saved >= 1 && saved <= 5 ? saved : 1;
   };
 
   // Load button mappings from localStorage
   const loadMappings = () => {
     const app = activeAppRef.current;
     // Load the active page for the current app
-    const activePage = parseInt(localStorage.getItem(`active-page-${app}`) || "1", 10);
+    const currentPage = getSavedActivePage(app);
+    setActivePage(currentPage);
     
-    console.log(`📥 Loading mappings for app: "${app}", page: ${activePage}`);
+    console.log(`📥 Loading mappings for app: "${app}", page: ${currentPage}`);
     
-    // Check what devices are connected
-    const hasKeypad = devices.some(d => d.device_type === "CREATIVE_CONSOLE");
-    const hasDialpad = devices.some(d => d.device_type === "DIALPAD");
+    // Check what devices are connected using the live ref (avoids stale closures in event listeners)
+    const currentDevices = devicesRef.current;
+    const hasKeypad = currentDevices.some(d => d.device_type === "CREATIVE_CONSOLE");
+    const hasDialpad = currentDevices.some(d => d.device_type === "DIALPAD");
 
     // Clear mappings from the previous page before loading this page. Without
     // this reset, an empty page reuses old custom-command actions.
@@ -353,10 +216,10 @@ export function DevicesPage() {
     
     // Load mappings for each connected device type
     if (hasKeypad) {
-      const storageKeys = [
-        `button-mappings-CREATIVE_CONSOLE-${app}-page-${activePage}`,
-        `button-mappings-CREATIVE_CONSOLE-All Apps-page-${activePage}`,
-      ];
+      const storageKeys = Array.from(new Set([
+        `button-mappings-CREATIVE_CONSOLE-${app}-page-${currentPage}`,
+        `button-mappings-CREATIVE_CONSOLE-All Apps-page-${currentPage}`,
+      ]));
       
       console.log(`  🎹 Loading keypad mappings...`);
       for (const storageKey of storageKeys) {
@@ -375,10 +238,10 @@ export function DevicesPage() {
     }
     
     if (hasDialpad) {
-      const storageKeys = [
-        `button-mappings-DIALPAD-${app}-page-${activePage}`,
-        `button-mappings-DIALPAD-All Apps-page-${activePage}`,
-      ];
+      const storageKeys = Array.from(new Set([
+        `button-mappings-DIALPAD-${app}-page-${currentPage}`,
+        `button-mappings-DIALPAD-All Apps-page-${currentPage}`,
+      ]));
       
       console.log(`  🎛️ Loading dialpad mappings...`);
       for (const storageKey of storageKeys) {
@@ -408,34 +271,24 @@ export function DevicesPage() {
     console.log(`📋 Final mappings - Keypad:`, Object.keys(keypadMappingsRef.current).length, `Dialpad:`, Object.keys(dialpadMappingsRef.current).length);
   };
 
+  const switchMacroPadPageTo = (targetPage: number) => {
+    const app = activeAppRef.current;
+    const clampedPage = Math.min(5, Math.max(1, Math.trunc(targetPage) || 1));
+
+    console.log(`📄 Switching macro pad page for "${app}" to page ${clampedPage}`);
+    localStorage.setItem(`active-page-${app}`, String(clampedPage));
+    setActivePage(clampedPage);
+    loadMappings();
+    loadImageData();
+  };
+
   const switchMacroPadPage = (direction: "next" | "previous") => {
-    const currentPage = parseInt(localStorage.getItem(`active-page-${activeAppRef.current}`) || "1", 10);
+    const currentPage = getSavedActivePage(activeAppRef.current);
     const nextPage = direction === "next"
       ? (currentPage >= 5 ? 1 : currentPage + 1)
       : (currentPage <= 1 ? 5 : currentPage - 1);
 
-    localStorage.setItem(`active-page-${activeAppRef.current}`, String(nextPage));
-
-    const blankBase64 = createBlankImage();
-    if (blankBase64) {
-      const blankImage: KeypadImage = {
-        id: `blank-page-${Date.now()}`,
-        name: "blank",
-        base64: blankBase64,
-        tiles: [],
-        createdAt: Date.now(),
-      };
-      imageSyncQueueRef.current = imageSyncQueueRef.current.then(async () => {
-        for (let i = 0; i < 9; i++) {
-          await sendImageToDevice(i, blankImage);
-        }
-      });
-    }
-
-    setTileImageMappings({});
-    lastSyncedMappingsRef.current = JSON.stringify({});
-    loadMappings();
-    loadImageData();
+    switchMacroPadPageTo(nextPage);
   };
 
   // Load image library and mappings
@@ -452,13 +305,13 @@ export function DevicesPage() {
 
     // Load tile-image mappings for active page (app-specific)
     const app = activeAppRef.current;
-    const activePage = parseInt(localStorage.getItem(`active-page-${app}`) || "1", 10);
+    const currentPage = getSavedActivePage(app);
     
     // Try app-specific config first, then fall back to "All Apps"
-    const storageKeys = [
-      `keypad-tile-images-${app}-page-${activePage}`,
-      `keypad-tile-images-All Apps-page-${activePage}`,
-    ];
+    const storageKeys = Array.from(new Set([
+      `keypad-tile-images-${app}-page-${currentPage}`,
+      `keypad-tile-images-All Apps-page-${currentPage}`,
+    ]));
     
     let loaded = false;
     for (const storageKey of storageKeys) {
@@ -603,66 +456,43 @@ export function DevicesPage() {
     };
   }, [activeApp]);
 
-  // Sync images to physical device when tileImageMappings or activeApp changes
+  // Sync images to physical device when tileImageMappings, activePage, or activeApp changes
   useEffect(() => {
     // Only sync if we have a keypad device
     const hasKeypad = devices.some(d => d.device_type === "CREATIVE_CONSOLE");
     if (!hasKeypad || selectedDevice) return; // Don't sync while in config page
     
+    const targetMappings = tileImageMappings;
+    const targetLibrary = imageLibrary;
+    const targetApp = activeApp;
+    const targetPage = activePage;
+    const syncGen = ++syncGenerationRef.current;
+
     const syncImagesToDevice = async () => {
-      // Check if mappings actually changed
-      const currentMappings = JSON.stringify(tileImageMappings);
-      if (currentMappings === lastSyncedMappingsRef.current) {
-        console.log(`⏩ Skipping image sync - no changes detected`);
+      // Skip superseded page refreshes if the user pressed next/prev rapidly
+      if (syncGen !== syncGenerationRef.current) {
+        return;
+      }
+
+      const previousMappings = lastSyncedMappingsRef.current;
+      const forceFullSync = previousMappings === null;
+
+      if (!forceFullSync && JSON.stringify(targetMappings) === JSON.stringify(previousMappings)) {
         return;
       }
       
-      console.log(`🔄 Syncing images to device for ${activeApp}`);
-      const previousMappings: TileImageMapping = lastSyncedMappingsRef.current 
-        ? JSON.parse(lastSyncedMappingsRef.current) 
-        : {};
-      
-      for (let i = 0; i < 9; i++) {
-        const currentMapping = tileImageMappings[i];
-        const previousMapping = previousMappings[i];
-        
-        // Skip if this tile hasn't changed
-        if (JSON.stringify(currentMapping) === JSON.stringify(previousMapping)) {
-          continue;
-        }
-        
-        if (currentMapping) {
-          const image = imageLibrary.find(img => img.id === currentMapping.imageId);
-          if (image) {
-            console.log(`  📷 Updating tile ${i}`);
-            await sendImageToDevice(i, image, currentMapping.position);
-          }
-        } else {
-          // No mapping - send blank image
-          console.log(`  ⬛ Clearing tile ${i}`);
-          const blankBase64 = createBlankImage();
-          if (blankBase64) {
-            const blankImageObj: KeypadImage = {
-              id: `blank-${Date.now()}`,
-              name: 'blank',
-              base64: blankBase64,
-              tiles: [],
-              createdAt: Date.now()
-            };
-            await sendImageToDevice(i, blankImageObj);
-          }
-        }
-      }
+      console.log(`🔄 Syncing keypad screen for ${targetApp} (page ${targetPage})`);
+      await syncKeypadScreen(targetMappings, targetLibrary);
       
       // Update last synced state
-      lastSyncedMappingsRef.current = currentMappings;
-      console.log(`✓ Image sync complete for ${activeApp}`);
+      lastSyncedMappingsRef.current = targetMappings;
+      console.log(`✓ Image sync complete for ${targetApp} (page ${targetPage})`);
     };
     
     imageSyncQueueRef.current = imageSyncQueueRef.current
       .then(syncImagesToDevice)
       .catch(error => console.error("Image synchronization failed:", error));
-  }, [tileImageMappings, activeApp, devices, selectedDevice, imageLibrary]);
+  }, [tileImageMappings, activePage, activeApp, devices, selectedDevice, imageLibrary]);
 
   // Reload mappings when returning from config page
   useEffect(() => {
@@ -676,7 +506,7 @@ export function DevicesPage() {
       loadMappings();
       loadImageData();
       // Force image sync on next render by clearing the last synced state
-      lastSyncedMappingsRef.current = "";
+      lastSyncedMappingsRef.current = null;
     }
   }, [selectedDevice]);
 
@@ -723,7 +553,7 @@ export function DevicesPage() {
       console.log('📋 Current mappings before reload:', buttonMappingsRef.current);
       // The new USB instance has an empty LCD state even though the mappings
       // in memory are unchanged, so force the image sync to run again.
-      lastSyncedMappingsRef.current = '';
+      lastSyncedMappingsRef.current = null;
       // Reload device list and wait for it
       await discoverDevices();
       // Small delay to ensure state updates
@@ -737,7 +567,7 @@ export function DevicesPage() {
     
     if (event.type === "DeviceDisconnected") {
       console.log('🔌 Device disconnected');
-      lastSyncedMappingsRef.current = '';
+      lastSyncedMappingsRef.current = null;
       await discoverDevices();
       return;
     }
@@ -772,6 +602,13 @@ export function DevicesPage() {
           executeAction(action, true); // true = press
         } else {
           console.log('⏸️ Ignoring startup button event');
+        }
+      } else if (isKeypadEvent && (event.button_code === 0xa1 || event.button_code === 0xa2)) {
+        // Default physical P1 (<) / P2 (>) keypad arrow navigation when unmapped on the current page
+        if (actionsReadyRef.current) {
+          switchMacroPadPage(event.button_code === 0xa2 ? "next" : "previous");
+        } else {
+          console.log('⏸️ Ignoring startup page navigation event');
         }
       } else {
         console.log(`⚠️  No action mapped for button ${event.button_code}`);
@@ -876,10 +713,29 @@ export function DevicesPage() {
         }
       }
     } else if (action.command) {
-      if (action.command === "macro-page-next") {
+      if (
+        action.id === "page-next" ||
+        action.id === "workspace-next" ||
+        action.command === "macro-page-next" ||
+        action.command === "workspace-next" ||
+        action.command === "hyprctl dispatch workspace e+1"
+      ) {
         switchMacroPadPage("next");
-      } else if (action.command === "macro-page-prev") {
+      } else if (
+        action.id === "page-prev" ||
+        action.id === "workspace-prev" ||
+        action.command === "macro-page-prev" ||
+        action.command === "workspace-prev" ||
+        action.command === "hyprctl dispatch workspace e-1"
+      ) {
         switchMacroPadPage("previous");
+      } else if (
+        action.id === "workspace-goto" ||
+        action.command === "workspace-goto" ||
+        action.command === "macro-page-goto"
+      ) {
+        const workspaceNum = action.config?.workspaceNumber ?? 1;
+        switchMacroPadPageTo(workspaceNum);
       } else if (action.command === "media-play-pause") {
         try {
           await invoke("execute_key_combo", {
@@ -889,15 +745,6 @@ export function DevicesPage() {
           });
         } catch (err) {
           console.error("Failed to send media play/pause key", err);
-        }
-      } else if (action.command === "workspace-goto") {
-        // Handle workspace goto with config
-        const workspaceNum = action.config?.workspaceNumber ?? 1;
-        const command = `hyprctl dispatch workspace ${workspaceNum}`;
-        try {
-          await invoke("execute_command", { command });
-        } catch (err) {
-          // Failed
         }
       } else if (action.command === "custom-command") {
         // Handle custom command from config
@@ -1001,9 +848,16 @@ export function DevicesPage() {
   const discoverDevices = async () => {
     try {
       const discovered = await invoke<DeviceInfo[]>("discover_devices");
-      setDevices(discovered);
+      const changed = JSON.stringify(devicesRef.current) !== JSON.stringify(discovered);
+      devicesRef.current = discovered;
+      if (changed) {
+        setDevices(discovered);
+      }
     } catch (err) {
-      setDevices([]);
+      if (devicesRef.current.length > 0) {
+        devicesRef.current = [];
+        setDevices([]);
+      }
     }
   };
 

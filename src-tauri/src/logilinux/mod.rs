@@ -162,18 +162,23 @@ impl Device {
 
     pub fn set_key_image(&self, key_index: i32, jpeg_data: &[u8]) -> Result<bool, String> {
         unsafe {
-            eprintln!(
-                "🔧 Rust calling FFI with key_index={}, data_len={}",
-                key_index,
-                jpeg_data.len()
-            );
             let result = ffi::logilinux_device_set_key_image(
                 self.handle,
                 key_index,
                 jpeg_data.as_ptr(),
                 jpeg_data.len(),
             );
-            eprintln!("🔧 FFI returned: {}", result);
+            Ok(result)
+        }
+    }
+
+    pub fn set_screen_image(&self, jpeg_data: &[u8]) -> Result<bool, String> {
+        unsafe {
+            let result = ffi::logilinux_device_set_screen_image(
+                self.handle,
+                jpeg_data.as_ptr(),
+                jpeg_data.len(),
+            );
             Ok(result)
         }
     }
@@ -191,3 +196,4 @@ impl Drop for Device {
 
 unsafe impl Send for Library {}
 unsafe impl Sync for Library {}
+unsafe impl Send for Device {}

@@ -6,9 +6,9 @@ xdata = pkgtype=pkg
 pkgver = 1.0.0-1
 pkgdesc = Logitech MX Creative Console configuration GUI
 url = 
-builddate = 1791765787
+builddate = 1797352800
 packager = Unknown Packager
-size = 12961611
+size = 13047685
 arch = x86_64
 license = MIT
 depend = gtk3

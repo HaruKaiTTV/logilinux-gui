@@ -97,6 +97,9 @@ bool logilinux_device_initialize(LogiLinuxDevice device);
 // LCD Display functions (MX Keypad only)
 bool logilinux_device_set_key_image(LogiLinuxDevice device, int key_index,
                                     const uint8_t *jpeg_data, size_t jpeg_size);
+bool logilinux_device_set_screen_image(LogiLinuxDevice device,
+                                       const uint8_t *jpeg_data,
+                                       size_t jpeg_size);
 bool logilinux_device_set_key_gif(LogiLinuxDevice device, int key_index,
                                   const uint8_t *gif_data, size_t gif_size,
                                   bool loop);

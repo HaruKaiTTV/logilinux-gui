@@ -6,7 +6,7 @@ mod permissions;
 
 use commands::actions::{execute_command, execute_key_combo, execute_scroll, execute_shell_command};
 use commands::devices::discover_devices;
-use commands::display::set_key_image;
+use commands::display::{set_key_image, set_key_images, set_screen_image};
 use commands::events::{start_device_monitoring, stop_device_monitoring};
 use commands::file_dialog::{list_installed_applications, select_app_binary, select_python_file};
 use commands::file_ops::save_config_file;
@@ -29,6 +29,8 @@ fn main() {
             execute_scroll,
             execute_shell_command,
             set_key_image,
+            set_key_images,
+            set_screen_image,
             get_active_window,
             save_config_file,
             scan_python_plugins,

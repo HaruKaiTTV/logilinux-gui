@@ -4,6 +4,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { motion, AnimatePresence } from "framer-motion";
 import { WindowControls } from "../components/WindowControls";
+import {
+  clearSingleKeypadTile,
+  sendSingleKeypadTile,
+  syncKeypadScreen,
+} from "../lib/keypadDisplay";
 
 interface DeviceConfigPageProps {
   deviceType: string;
@@ -77,12 +82,6 @@ const AVAILABLE_ACTIONS: Action[] = [
   
   { id: "lockscreen", name: "Lock Screen", description: "Lock with hyprlock", category: "SYSTEM", icon: "LCK", command: "hyprlock" },
   
-  { id: "workspace-goto", name: "Go to Workspace", description: "Switch to specific workspace", category: "NAVIGATION", icon: "WS", command: "workspace-goto" },
-  { id: "workspace-prev", name: "Previous Workspace", description: "Switch to previous workspace", category: "NAVIGATION", icon: "←", command: "hyprctl dispatch workspace e-1" },
-  { id: "workspace-next", name: "Next Workspace", description: "Switch to next workspace", category: "NAVIGATION", icon: "→", command: "hyprctl dispatch workspace e+1" },
-  { id: "page-prev", name: "Previous Page", description: "Show the previous macro pad page", category: "NAVIGATION", icon: "‹", command: "macro-page-prev" },
-  { id: "page-next", name: "Next Page", description: "Show the next macro pad page", category: "NAVIGATION", icon: "›", command: "macro-page-next" },
-  
   
   { id: "open-terminal", name: "Open Terminal", description: "Launch terminal", category: "OPEN", icon: "TTY", command: "kitty" },
   { id: "open-browser", name: "Open Browser", description: "Launch Firefox", category: "OPEN", icon: "WWW", command: "firefox" },
@@ -111,7 +110,6 @@ export function DeviceConfigPage({ deviceType, onBack }: DeviceConfigPageProps) 
   const [tempMinBrightness, setTempMinBrightness] = useState(0);
   const [tempMaxBrightness, setTempMaxBrightness] = useState(100);
   const [tempBrightnessSensitivity, setTempBrightnessSensitivity] = useState(1);
-  const [tempWorkspaceNumber, setTempWorkspaceNumber] = useState(1);
   const [tempKeyCombo, setTempKeyCombo] = useState("");
   const [isListeningForKeys, setIsListeningForKeys] = useState(false);
   const [tempAllowHold, setTempAllowHold] = useState(false);
@@ -143,6 +141,7 @@ export function DeviceConfigPage({ deviceType, onBack }: DeviceConfigPageProps) 
   const [imageMode, setImageMode] = useState<'single' | 'multi'>('single');
   const [activeTab, setActiveTab] = useState<'actions' | 'images'>('actions');
   const lastSyncedMappingsRef = useRef<string>('');
+  const syncGenerationRef = useRef(0);
   const isLoadingMappingsRef = useRef(false);
   const isLoadingActionsRef = useRef(false);
 
@@ -429,38 +428,22 @@ export function DeviceConfigPage({ deviceType, onBack }: DeviceConfigPageProps) 
       return;
     }
 
-    // Update all device images when page changes or mappings change
+    // Update all device images in a single full-screen write when page or mappings change
+    const syncGen = ++syncGenerationRef.current;
+    const targetMappings = tileImageMappings;
+    const targetLibrary = imageLibrary;
     const updateDeviceImages = async () => {
-      console.log(`🔄 Syncing images to device (page ${activePage})`);
-      
-      // For each tile (0-8), send the appropriate image or clear it
-      for (let i = 0; i < 9; i++) {
-        const mapping = tileImageMappings[i];
-        if (mapping) {
-          const image = imageLibrary.find(img => img.id === mapping.imageId);
-          if (image) {
-            // If this tile has position info (multi-tile), send the sliced portion
-            await sendImageToDevice(i, image, mapping.position);
-          }
-        } else {
-          // No mapping for this tile - send blank image to clear it
-          const blankBase64 = createBlankImage();
-          if (blankBase64) {
-            const blankImageObj: KeypadImage = {
-              id: `blank-${Date.now()}`,
-              name: 'blank',
-              base64: blankBase64,
-              tiles: [],
-              createdAt: Date.now()
-            };
-            await sendImageToDevice(i, blankImageObj);
-          }
+      if (syncGen !== syncGenerationRef.current) return;
+      console.log(`🔄 Syncing keypad screen (page ${activePage})`);
+      try {
+        await syncKeypadScreen(targetMappings, targetLibrary);
+        if (syncGen === syncGenerationRef.current) {
+          lastSyncedMappingsRef.current = currentStateKey;
         }
+        console.log(`✓ Sync complete (page ${activePage})`);
+      } catch (error) {
+        console.error(`Failed to sync keypad screen (page ${activePage}):`, error);
       }
-      
-      // Mark this state as synced
-      lastSyncedMappingsRef.current = currentStateKey;
-      console.log(`✓ Sync complete (page ${activePage})`);
     };
 
     updateDeviceImages();
@@ -520,7 +503,7 @@ export function DeviceConfigPage({ deviceType, onBack }: DeviceConfigPageProps) 
 
       // Custom commands selected from the application picker carry their icon.
       // Put that icon on the same keypad tile as the action assignment.
-      if (isKeypad && selectedComponent >= 0 && (action.id.startsWith("custom-command") || action.id.startsWith("custom-keybind") || action.command)) {
+      if (isKeypad && selectedComponent >= 0 && selectedComponent < 9 && (action.id.startsWith("custom-command") || action.id.startsWith("custom-keybind") || action.command)) {
         try {
           const iconPath = action.config?.iconPath || createBinaryLabelImage(action.name);
           let processedImage: string;
@@ -560,22 +543,16 @@ export function DeviceConfigPage({ deviceType, onBack }: DeviceConfigPageProps) 
         return updated;
       });
 
-      if (isKeypad) {
+      if (isKeypad && selectedComponent >= 0 && selectedComponent < 9) {
         const updatedImageMappings = { ...tileImageMappings };
         delete updatedImageMappings[selectedComponent];
         setTileImageMappings(updatedImageMappings);
+        localStorage.setItem(
+          `keypad-tile-images-${configApp}-page-${activePage}`,
+          JSON.stringify(updatedImageMappings)
+        );
 
-        const blankBase64 = createBlankImage();
-        if (blankBase64) {
-          const blankImage: KeypadImage = {
-            id: `blank-${Date.now()}`,
-            name: 'blank',
-            base64: blankBase64,
-            tiles: [],
-            createdAt: Date.now(),
-          };
-          void sendImageToDevice(selectedComponent, blankImage);
-        }
+        void clearSingleKeypadTile(selectedComponent);
       }
     }
   };
@@ -611,23 +588,6 @@ export function DeviceConfigPage({ deviceType, onBack }: DeviceConfigPageProps) 
     const startY = 59 - ((visibleLines.length - 1) * 10);
     visibleLines.forEach((text, index) => ctx.fillText(text, 59, startY + index * 20));
     return canvas.toDataURL('image/png');
-  };
-
-  const createBlankImage = (): string => {
-    // Create a blank 118x118 black image
-    const canvas = document.createElement('canvas');
-    canvas.width = 118;
-    canvas.height = 118;
-    const ctx = canvas.getContext('2d');
-    
-    if (!ctx) return '';
-
-    // Fill with black
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(0, 0, 118, 118);
-
-    // Convert to JPEG and return base64
-    return canvas.toDataURL('image/jpeg', 0.85);
   };
 
   const downscaleImage = async (base64Image: string, targetWidth: number, targetHeight: number): Promise<string> => {
@@ -714,137 +674,13 @@ export function DeviceConfigPage({ deviceType, onBack }: DeviceConfigPageProps) 
     return { rows, cols };
   };
 
-  const convertImageToKeypadFormat = async (base64Image: string): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => {
-        // Create canvas at 118x118 (MX Keypad key size)
-        const canvas = document.createElement('canvas');
-        canvas.width = 118;
-        canvas.height = 118;
-        const ctx = canvas.getContext('2d');
-        
-        if (!ctx) {
-          reject(new Error('Failed to get canvas context'));
-          return;
-        }
-
-        // Draw image centered and scaled to fit
-        ctx.drawImage(img, 0, 0, 118, 118);
-
-        // Convert to JPEG at 85% quality (matching the example)
-        canvas.toBlob(
-          (blob) => {
-            if (!blob) {
-              reject(new Error('Failed to convert to JPEG'));
-              return;
-            }
-
-            const reader = new FileReader();
-            reader.onloadend = () => {
-              const result = reader.result as string;
-              // Extract base64 part (remove data:image/jpeg;base64, prefix)
-              const base64 = result.split(',')[1];
-              resolve(base64);
-            };
-            reader.onerror = reject;
-            reader.readAsDataURL(blob);
-          },
-          'image/jpeg',
-          0.85
-        );
-      };
-      img.onerror = reject;
-      img.src = base64Image;
-    });
-  };
-
-  // Slice an image into a grid portion for multi-tile display
-  const sliceImageForTile = async (
-    base64Image: string,
-    row: number,
-    col: number,
-    totalRows: number,
-    totalCols: number
-  ): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        canvas.width = 118;
-        canvas.height = 118;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('Failed to get canvas context'));
-          return;
-        }
-
-        // Calculate the portion of the source image to draw
-        const srcWidth = img.width / totalCols;
-        const srcHeight = img.height / totalRows;
-        const srcX = col * srcWidth;
-        const srcY = row * srcHeight;
-
-        // Draw the sliced portion
-        ctx.drawImage(
-          img,
-          srcX, srcY, srcWidth, srcHeight,  // Source rectangle
-          0, 0, 118, 118                     // Destination rectangle
-        );
-
-        canvas.toBlob(
-          (blob) => {
-            if (!blob) {
-              reject(new Error('Failed to create blob'));
-              return;
-            }
-            const reader = new FileReader();
-            reader.onloadend = () => {
-              const result = reader.result as string;
-              const base64 = result.split(',')[1];
-              resolve(base64);
-            };
-            reader.onerror = reject;
-            reader.readAsDataURL(blob);
-          },
-          'image/jpeg',
-          0.85
-        );
-      };
-      img.onerror = reject;
-      img.src = base64Image;
-    });
-  };
-
   const sendImageToDevice = async (
     keyIndex: number,
     image: KeypadImage,
     slicePosition?: { row: number; col: number; rows: number; cols: number }
   ) => {
     try {
-      let jpegBase64: string;
-      
-      // If slice position is provided, slice the image
-      if (slicePosition) {
-        jpegBase64 = await sliceImageForTile(
-          image.base64,
-          slicePosition.row,
-          slicePosition.col,
-          slicePosition.rows,
-          slicePosition.cols
-        );
-      } else {
-        // Convert full image to keypad format (118x118 JPEG)
-        jpegBase64 = await convertImageToKeypadFormat(image.base64);
-      }
-      
-      // Send to device
-      await invoke('set_key_image', {
-        keyIndex,
-        jpegBase64
-      });
-      
-      console.log(`✅ Image sent to physical device key ${keyIndex}${slicePosition ? ` (slice ${slicePosition.row},${slicePosition.col})` : ''}`);
+      await sendSingleKeypadTile(keyIndex, image, slicePosition);
     } catch (error) {
       console.error(`Failed to send image to device key ${keyIndex}:`, error);
     }
@@ -981,7 +817,6 @@ export function DeviceConfigPage({ deviceType, onBack }: DeviceConfigPageProps) 
   const sections = [
     "MEDIA & VOLUME",
     "OPEN",
-    "NAVIGATION",
     "SYSTEM",
     "MOUSE",
     "KEYBOARD",
@@ -1369,7 +1204,7 @@ export function DeviceConfigPage({ deviceType, onBack }: DeviceConfigPageProps) 
                             {action.rotationOnly && (
                               <span className="text-[9px] px-1.5 py-0.5 bg-purple-500/20 text-purple-300 rounded">ROTATION</span>
                             )}
-                            {(action.id === "volume-control" || action.id === "brightness-control" || action.id === "workspace-goto") && (
+                            {(action.id === "volume-control" || action.id === "brightness-control") && (
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -1380,7 +1215,6 @@ export function DeviceConfigPage({ deviceType, onBack }: DeviceConfigPageProps) 
                                   setTempMinBrightness(action.config?.minBrightness ?? 0);
                                   setTempMaxBrightness(action.config?.maxBrightness ?? 100);
                                   setTempBrightnessSensitivity(action.config?.brightnessSensitivity ?? 1);
-                                  setTempWorkspaceNumber(action.config?.workspaceNumber ?? 1);
                                   setTempKeyCombo(action.config?.keyCombo ?? "");
                                   setTempAllowHold(action.config?.allowHold ?? false);
                                   setTempCustomCommand(action.config?.customCommand ?? "");
@@ -1390,7 +1224,6 @@ export function DeviceConfigPage({ deviceType, onBack }: DeviceConfigPageProps) 
                                 title={
                                   action.id === "volume-control" ? "Configure volume range" :
                                   action.id === "brightness-control" ? "Configure brightness range" :
-                                  action.id === "workspace-goto" ? "Configure workspace number" : 
                                   action.id === "custom-keybind" ? "Configure keybind" :
                                   action.id === "custom-command" ? "Configure command" :
                                   "Configure"
@@ -1415,11 +1248,6 @@ export function DeviceConfigPage({ deviceType, onBack }: DeviceConfigPageProps) 
                           {action.id === "brightness-control" && action.config && (
                             <div className="text-[9px] text-cyan-400 mt-1">
                               Range: {action.config.minBrightness}% - {action.config.maxBrightness}%
-                            </div>
-                          )}
-                          {action.id === "workspace-goto" && action.config && (
-                            <div className="text-[9px] text-cyan-400 mt-1">
-                              Workspace: {action.config.workspaceNumber}
                             </div>
                           )}
                               {action.id.startsWith("custom-keybind-") && action.config?.keyCombo && (
@@ -1535,20 +1363,8 @@ export function DeviceConfigPage({ deviceType, onBack }: DeviceConfigPageProps) 
                     setTileImageMappings({});
                     // Persist the cleared mappings to localStorage
                     localStorage.setItem(`keypad-tile-images-${configApp}-page-${activePage}`, JSON.stringify({}));
-                    // Send blank images to all keys on device
-                    const blankBase64 = createBlankImage();
-                    if (blankBase64) {
-                      const blankImageObj: KeypadImage = {
-                        id: `blank-${Date.now()}`,
-                        name: 'blank',
-                        base64: blankBase64,
-                        tiles: [],
-                        createdAt: Date.now()
-                      };
-                      for (let i = 0; i < 9; i++) {
-                        sendImageToDevice(i, blankImageObj);
-                      }
-                    }
+                    // Clear all keys on device in a single full-screen update
+                    void syncKeypadScreen({}, []);
                   }}
                   className="mt-3 w-full px-3 py-2 bg-red-500/20 text-red-400 hover:bg-red-500/30 text-xs font-bold uppercase rounded transition-all"
                 >
@@ -1733,7 +1549,6 @@ export function DeviceConfigPage({ deviceType, onBack }: DeviceConfigPageProps) 
           <h3 className="text-lg font-bold text-white mb-4">
             {configAction.id === "volume-control" ? "Configure Volume Control" :
              configAction.id === "brightness-control" ? "Configure Brightness Control" :
-             configAction.id === "workspace-goto" ? "Configure Workspace" :
              configAction.id === "custom-keybind" ? "Configure Keybind" :
              configAction.id === "custom-command" ? "Configure Command" : "Configure"}
           </h3>
@@ -1827,25 +1642,6 @@ export function DeviceConfigPage({ deviceType, onBack }: DeviceConfigPageProps) 
                   <div className="mb-1">💡 <strong>How it works:</strong></div>
                   <div>One full rotation (360°) will adjust brightness across the full range from {tempMinBrightness}% to {tempMaxBrightness}%.</div>
                   <div className="mt-2">Sensitivity {tempBrightnessSensitivity}x: {tempBrightnessSensitivity > 1 ? 'Faster' : tempBrightnessSensitivity < 1 ? 'Slower' : 'Normal'} brightness changes.</div>
-                </div>
-              </>
-            ) : configAction.id === "workspace-goto" ? (
-              <>
-                <div>
-                  <label className="block text-xs text-gray-400 mb-2">Workspace Number</label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="10"
-                    value={tempWorkspaceNumber}
-                    onChange={(e) => setTempWorkspaceNumber(Math.min(10, Math.max(1, parseInt(e.target.value) || 1)))}
-                    className="w-full bg-black/40 border border-white/10 rounded px-3 py-2 text-white text-sm focus:border-cyan-400 focus:outline-none"
-                  />
-                </div>
-
-                <div className="text-xs text-gray-500 bg-black/40 rounded p-3 border border-white/5">
-                  <div className="mb-1">💡 <strong>How it works:</strong></div>
-                  <div>Press this button to switch to workspace {tempWorkspaceNumber}.</div>
                 </div>
               </>
             ) : configAction.id === "custom-keybind" ? (
@@ -1965,13 +1761,6 @@ export function DeviceConfigPage({ deviceType, onBack }: DeviceConfigPageProps) 
                         brightnessSensitivity: tempBrightnessSensitivity
                       }
                     };
-                  } else if (configAction.id === "workspace-goto") {
-                    AVAILABLE_ACTIONS[actionIndex] = {
-                      ...AVAILABLE_ACTIONS[actionIndex],
-                      config: {
-                        workspaceNumber: tempWorkspaceNumber
-                      }
-                    };
                   } else if (configAction.id === "custom-keybind") {
                     AVAILABLE_ACTIONS[actionIndex] = {
                       ...AVAILABLE_ACTIONS[actionIndex],
@@ -2012,16 +1801,6 @@ export function DeviceConfigPage({ deviceType, onBack }: DeviceConfigPageProps) 
                           minBrightness: tempMinBrightness,
                           maxBrightness: tempMaxBrightness,
                           brightnessSensitivity: tempBrightnessSensitivity
-                        }
-                      }
-                    }));
-                  } else if (configAction.id === "workspace-goto") {
-                    setButtonMappings(prev => ({
-                      ...prev,
-                      [selectedComponent]: {
-                        ...configAction,
-                        config: {
-                          workspaceNumber: tempWorkspaceNumber
                         }
                       }
                     }));
