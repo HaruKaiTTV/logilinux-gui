@@ -38,10 +38,28 @@
     ],
     "linux": {
       "deb": {
-        "depends": ["ydotool"]
+        "depends": ["ydotool"],
+        "files": {
+          "/usr/lib/systemd/user/logilinux-daemon.service": "../packaging/logilinux-daemon-usr.service",
+          "/usr/lib/udev/rules.d/50-logi-mx-creative-console-user.rules": "../udev/50-logi-mx-creative-console-user.rules"
+        },
+        "postInstallScript": "../packaging/scripts/postinstall.sh",
+        "preRemoveScript": "../packaging/scripts/preremove.sh"
       },
       "rpm": {
-        "depends": ["ydotool"]
+        "depends": ["ydotool"],
+        "files": {
+          "/usr/lib/systemd/user/logilinux-daemon.service": "../packaging/logilinux-daemon-usr.service",
+          "/usr/lib/udev/rules.d/50-logi-mx-creative-console-user.rules": "../udev/50-logi-mx-creative-console-user.rules"
+        },
+        "postInstallScript": "../packaging/scripts/postinstall.sh",
+        "preRemoveScript": "../packaging/scripts/preremove.sh"
+      },
+      "appimage": {
+        "files": {
+          "/usr/lib/systemd/user/logilinux-daemon.service": "../packaging/logilinux-daemon-usr.service",
+          "/usr/lib/udev/rules.d/50-logi-mx-creative-console-user.rules": "../udev/50-logi-mx-creative-console-user.rules"
+        }
       }
     }
   }

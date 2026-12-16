@@ -9,6 +9,7 @@ import {
   sendSingleKeypadTile,
   syncKeypadScreen,
 } from "../lib/keypadDisplay";
+import { scheduleDaemonStateSync } from "../lib/daemonSync";
 
 interface DeviceConfigPageProps {
   deviceType: string;
@@ -359,6 +360,7 @@ export function DeviceConfigPage({ deviceType, onBack }: DeviceConfigPageProps) 
     // Always save buttonMappings, even if empty (to persist clearing assignments)
     localStorage.setItem(`button-mappings-${deviceType}-${configApp}-page-${activePage}`, JSON.stringify(buttonMappings));
     console.log(`💾 Saved ${Object.keys(buttonMappings).length} button mappings for ${configApp} - ${deviceType} page ${activePage}`);
+    scheduleDaemonStateSync({ activeApp: configApp });
   }, [buttonMappings, deviceType, activePage, configApp]);
 
   useEffect(() => {
@@ -366,6 +368,7 @@ export function DeviceConfigPage({ deviceType, onBack }: DeviceConfigPageProps) 
     localStorage.setItem(`active-page-${configApp}`, activePage.toString());
     // Clear tile selection when page changes
     setSelectedTiles([]);
+    scheduleDaemonStateSync({ activeApp: configApp });
   }, [activePage, configApp]);
 
   // Load image library from localStorage (shared across all pages)
@@ -406,6 +409,7 @@ export function DeviceConfigPage({ deviceType, onBack }: DeviceConfigPageProps) 
   useEffect(() => {
     if (Object.keys(tileImageMappings).length > 0) {
       localStorage.setItem(`keypad-tile-images-${configApp}-page-${activePage}`, JSON.stringify(tileImageMappings));
+      scheduleDaemonStateSync({ activeApp: configApp });
     }
   }, [tileImageMappings, activePage, configApp]);
 
@@ -1365,6 +1369,7 @@ export function DeviceConfigPage({ deviceType, onBack }: DeviceConfigPageProps) 
                     localStorage.setItem(`keypad-tile-images-${configApp}-page-${activePage}`, JSON.stringify({}));
                     // Clear all keys on device in a single full-screen update
                     void syncKeypadScreen({}, []);
+                    scheduleDaemonStateSync({ activeApp: configApp });
                   }}
                   className="mt-3 w-full px-3 py-2 bg-red-500/20 text-red-400 hover:bg-red-500/30 text-xs font-bold uppercase rounded transition-all"
                 >

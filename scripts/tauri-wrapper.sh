@@ -69,22 +69,51 @@ if command -v pacman >/dev/null 2>&1; then
     echo "Installing $APP_BINARY and its launcher"
     sudo install -Dm755 "$APP_BINARY" /usr/local/lib/logilinux-gui-bin
     sudo install -Dm755 scripts/logilinux-gui-launcher.sh /usr/local/bin/logilinux-gui
+    echo "Installing LogiLinux background daemon systemd user service"
+    sudo install -Dm644 packaging/logilinux-daemon.service /usr/local/lib/systemd/user/logilinux-daemon.service
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl --user daemon-reload 2>/dev/null || true
+        systemctl --user enable logilinux-daemon.service 2>/dev/null || true
+    fi
     echo "LogiLinux installed. Run it with: logilinux-gui"
     exit 0
 fi
 
-if ! command -v apt-get >/dev/null 2>&1; then
-    echo "Build complete. No supported package manager was found; install the generated package manually." >&2
+if command -v apt-get >/dev/null 2>&1; then
+    DEB_DIR="src-tauri/target/release/bundle/deb"
+    DEB_FILE="$(find "$DEB_DIR" -maxdepth 1 -type f -name '*.deb' -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -n 1 | cut -d' ' -f2-)"
+
+    if [[ -z "$DEB_FILE" ]]; then
+        echo "Build completed, but no .deb package was found in $DEB_DIR." >&2
+        exit 1
+    fi
+
+    echo "Installing $DEB_FILE"
+    sudo apt-get install -y "$DEB_FILE"
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl --user daemon-reload 2>/dev/null || true
+        systemctl --user enable logilinux-daemon.service 2>/dev/null || true
+    fi
     exit 0
 fi
 
-DEB_DIR="src-tauri/target/release/bundle/deb"
-DEB_FILE="$(find "$DEB_DIR" -maxdepth 1 -type f -name '*.deb' -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -n 1 | cut -d' ' -f2-)"
+if command -v dnf >/dev/null 2>&1; then
+    RPM_DIR="src-tauri/target/release/bundle/rpm"
+    RPM_FILE="$(find "$RPM_DIR" -maxdepth 1 -type f -name '*.rpm' -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -n 1 | cut -d' ' -f2-)"
 
-if [[ -z "$DEB_FILE" ]]; then
-    echo "Build completed, but no .deb package was found in $DEB_DIR." >&2
-    exit 1
+    if [[ -z "$RPM_FILE" ]]; then
+        echo "Build completed, but no .rpm package was found in $RPM_DIR." >&2
+        exit 1
+    fi
+
+    echo "Installing $RPM_FILE"
+    sudo dnf install -y "$RPM_FILE"
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl --user daemon-reload 2>/dev/null || true
+        systemctl --user enable logilinux-daemon.service 2>/dev/null || true
+    fi
+    exit 0
 fi
 
-echo "Installing $DEB_FILE"
-sudo apt-get install -y "$DEB_FILE"
+echo "Build complete. No supported package manager was found; install the generated package manually." >&2
+exit 0

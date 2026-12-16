@@ -196,8 +196,7 @@ fn get_key_code(key: &str) -> Result<&'static str, String> {
     }
 }
 
-#[command]
-pub async fn execute_key_combo(combo: String, _mode: Option<String>, hold: bool, press: bool) -> Result<(), String> {
+pub fn run_key_combo(combo: &str, hold: bool, press: bool) -> Result<(), String> {
     static KEYBOARD_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     let _keyboard_guard = KEYBOARD_LOCK.get_or_init(|| Mutex::new(())).lock()
         .map_err(|_| "Keyboard input lock was poisoned".to_string())?;
@@ -205,7 +204,7 @@ pub async fn execute_key_combo(combo: String, _mode: Option<String>, hold: bool,
     eprintln!("Executing ydotool key combo: {combo} (hold={hold}, press={press})");
     // Literal character macros are always typing macros. This also repairs
     // older saved macros whose mode marker was absent or incorrect.
-    let text_value = if !hold && press { sequence_text(&combo) } else { None };
+    let text_value = if !hold && press { sequence_text(combo) } else { None };
     let text_sequence = text_value.is_some();
     eprintln!("Macro classification: text_sequence={text_sequence}, text={text_value:?}");
     let sudo_user = env::var("SUDO_USER").ok();
@@ -228,9 +227,9 @@ pub async fn execute_key_combo(combo: String, _mode: Option<String>, hold: bool,
     }
 
     let ydotool_keys = if hold {
-        convert_to_ydotool_keys_hold(&combo, press)?
+        convert_to_ydotool_keys_hold(combo, press)?
     } else {
-        convert_to_ydotool_keys(&combo)?
+        convert_to_ydotool_keys(combo)?
     };
 
     let output = if let (Some(user), Some(_uid)) = (sudo_user, sudo_uid) {
@@ -243,13 +242,9 @@ pub async fn execute_key_combo(combo: String, _mode: Option<String>, hold: bool,
             .arg(format!("YDOTOOL_SOCKET={}", ydotool_socket));
 
         let mut ydotool_cmd = cmd.arg(ydotool_path);
-        if text_sequence {
-            ydotool_cmd = ydotool_cmd.arg("type").arg(text_value.as_ref().unwrap());
-        } else {
-            ydotool_cmd = ydotool_cmd.arg("key").arg("--key-delay").arg("20");
-            for key_code in ydotool_keys.split_whitespace() {
-                ydotool_cmd = ydotool_cmd.arg(key_code);
-            }
+        ydotool_cmd = ydotool_cmd.arg("key").arg("--key-delay").arg("20");
+        for key_code in ydotool_keys.split_whitespace() {
+            ydotool_cmd = ydotool_cmd.arg(key_code);
         }
 
         ydotool_cmd
@@ -258,16 +253,9 @@ pub async fn execute_key_combo(combo: String, _mode: Option<String>, hold: bool,
     } else {
         let mut cmd = Command::new(ydotool_path);
         cmd.env("YDOTOOL_SOCKET", &ydotool_socket);
-        if text_sequence {
-            cmd.arg("type").arg(text_value.as_ref().unwrap());
-        } else {
-            cmd.arg("key");
-        }
-        if !text_sequence {
-            cmd.arg("--key-delay").arg("20");
-            for key_code in ydotool_keys.split_whitespace() {
-                cmd.arg(key_code);
-            }
+        cmd.arg("key").arg("--key-delay").arg("20");
+        for key_code in ydotool_keys.split_whitespace() {
+            cmd.arg(key_code);
         }
 
         cmd.output()
@@ -290,7 +278,11 @@ pub async fn execute_key_combo(combo: String, _mode: Option<String>, hold: bool,
 }
 
 #[command]
-pub async fn execute_command(command: String) -> Result<(), String> {
+pub async fn execute_key_combo(combo: String, _mode: Option<String>, hold: bool, press: bool) -> Result<(), String> {
+    run_key_combo(&combo, hold, press)
+}
+
+pub fn run_command(command: &str) -> Result<(), String> {
     let sudo_user = env::var("SUDO_USER").ok();
     let sudo_uid = env::var("SUDO_UID").ok();
     let display = env::var("DISPLAY").unwrap_or_else(|_| ":0".to_string());
@@ -323,13 +315,13 @@ pub async fn execute_command(command: String) -> Result<(), String> {
 
         cmd.arg("sh")
             .arg("-c")
-            .arg(&command)
+            .arg(command)
             .spawn()
             .map_err(|e| format!("Failed to execute command: {}", e))?;
     } else {
         Command::new("sh")
             .arg("-c")
-            .arg(&command)
+            .arg(command)
             .spawn()
             .map_err(|e| format!("Failed to execute command: {}", e))?;
     }
@@ -338,7 +330,11 @@ pub async fn execute_command(command: String) -> Result<(), String> {
 }
 
 #[command]
-pub async fn execute_scroll(direction: String, amount: u32) -> Result<(), String> {
+pub async fn execute_command(command: String) -> Result<(), String> {
+    run_command(&command)
+}
+
+pub fn run_scroll(direction: &str, amount: u32) -> Result<(), String> {
     let wheel_delta = match direction.to_lowercase().as_str() {
         "up" => -(amount.max(1) as i32),
         "down" => amount.max(1) as i32,
@@ -362,6 +358,11 @@ pub async fn execute_scroll(direction: String, amount: u32) -> Result<(), String
         return Err(format!("ydotool scroll exited with status {}", status));
     }
     Ok(())
+}
+
+#[command]
+pub async fn execute_scroll(direction: String, amount: u32) -> Result<(), String> {
+    run_scroll(&direction, amount)
 }
 
 #[command]

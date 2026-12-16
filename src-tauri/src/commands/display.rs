@@ -53,6 +53,16 @@ fn display_state() -> &'static Mutex<DisplayState> {
     STATE.get_or_init(|| Mutex::new(DisplayState::new()))
 }
 
+pub fn release_cached_keypad() {
+    if let Ok(mut state) = display_state().lock() {
+        state.invalidate_keypad();
+    }
+}
+
+pub fn upload_screen_jpeg_bytes(jpeg_data: &[u8]) -> Result<bool, String> {
+    with_cached_keypad(|device| device.set_screen_image(jpeg_data))
+}
+
 fn with_cached_keypad<F>(mut op: F) -> Result<bool, String>
 where
     F: FnMut(&logilinux::Device) -> Result<bool, String>,

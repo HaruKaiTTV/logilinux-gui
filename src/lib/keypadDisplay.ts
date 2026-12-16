@@ -31,6 +31,7 @@ const screenJpegCache = new Map<string, string>();
 let reusableScreenCanvas: HTMLCanvasElement | null = null;
 let reusableTileCanvas: HTMLCanvasElement | null = null;
 let blankTileJpegBase64: string | null = null;
+let blankScreenJpegBase64: string | null = null;
 
 function imageCacheKey(image: KeypadImageLike): string {
   return `${image.id}:${image.base64.length}:${image.base64.slice(-24)}`;
@@ -241,6 +242,32 @@ async function renderScreenJpegBase64(
   }
   screenJpegCache.set(cacheKey, jpegBase64);
   return jpegBase64;
+}
+
+export function getBlankScreenJpegBase64(): string {
+  if (blankScreenJpegBase64) {
+    return blankScreenJpegBase64;
+  }
+  const canvas = getReusableCanvas(SCREEN_SIZE, true);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    return "";
+  }
+  ctx.fillStyle = "#000000";
+  ctx.fillRect(0, 0, SCREEN_SIZE, SCREEN_SIZE);
+  blankScreenJpegBase64 = encodeCanvasJpegBase64(canvas, 0.75);
+  return blankScreenJpegBase64;
+}
+
+export async function renderKeypadScreenJpegBase64(
+  tileImageMappings: TileImageMappingLike,
+  imageLibrary: KeypadImageLike[]
+): Promise<string> {
+  const imageById = new Map<string, KeypadImageLike>();
+  for (const img of imageLibrary) {
+    imageById.set(img.id, img);
+  }
+  return renderScreenJpegBase64(tileImageMappings, imageById);
 }
 
 export async function syncKeypadScreen(

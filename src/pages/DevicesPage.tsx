@@ -7,6 +7,13 @@ import { CustomActionsPage } from "./CustomActionsPage";
 import logiLogo from "../assets/logilogo.svg";
 import { WindowControls } from "../components/WindowControls";
 import { syncKeypadScreen } from "../lib/keypadDisplay";
+import {
+  fetchDaemonStatus,
+  restoreActivePagesFromDaemon,
+  scheduleDaemonStateSync,
+  syncDaemonStateFromStorage,
+  updateDaemonEnabled,
+} from "../lib/daemonSync";
 
 interface DeviceInfo {
   id: string;
@@ -80,6 +87,7 @@ export function DevicesPage() {
   const [selectedDevice, setSelectedDevice] = useState<DeviceInfo | null>(null);
   const [showSettingsDropdown, setShowSettingsDropdown] = useState(false);
   const [showCustomActions, setShowCustomActions] = useState(false);
+  const [daemonEnabled, setDaemonEnabled] = useState(true);
   const settingsDropdownRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dialSensitivityRef = useRef(dialSensitivity);
@@ -280,6 +288,10 @@ export function DevicesPage() {
     setActivePage(clampedPage);
     loadMappings();
     loadImageData();
+    scheduleDaemonStateSync({
+      activeApp: app,
+      dialSensitivity: dialSensitivityRef.current,
+    });
   };
 
   const switchMacroPadPage = (direction: "next" | "previous") => {
@@ -415,9 +427,13 @@ export function DevicesPage() {
         // Reload all data
         loadMappings();
         loadImageData();
-
-        alert('✅ Configuration imported successfully! Reloading...');
-        window.location.reload(); // Reload to ensure all state is fresh
+        void syncDaemonStateFromStorage({
+          activeApp: activeAppRef.current,
+          dialSensitivity: dialSensitivityRef.current,
+        }).finally(() => {
+          alert('✅ Configuration imported successfully! Reloading...');
+          window.location.reload(); // Reload to ensure all state is fresh
+        });
       } catch (error) {
         console.error('Failed to import configuration:', error);
         alert('❌ Failed to import configuration. Please check the file format.');
@@ -507,6 +523,10 @@ export function DevicesPage() {
       loadImageData();
       // Force image sync on next render by clearing the last synced state
       lastSyncedMappingsRef.current = null;
+      scheduleDaemonStateSync({
+        activeApp: activeAppRef.current,
+        dialSensitivity: dialSensitivityRef.current,
+      });
     }
   }, [selectedDevice]);
 
@@ -517,9 +537,23 @@ export function DevicesPage() {
 
   useEffect(() => {
     console.log('🚀 DevicesPage mounting - registering event listener');
-    // Initial load of mappings and images
-    loadMappings();
-    loadImageData();
+
+    // Restore any page changes made by the background daemon before loading mappings/images
+    void (async () => {
+      try {
+        const status = await fetchDaemonStatus();
+        setDaemonEnabled(status.enabled);
+      } catch (err) {
+        console.warn("Could not fetch daemon status:", err);
+      }
+      await restoreActivePagesFromDaemon();
+      loadMappings();
+      loadImageData();
+      scheduleDaemonStateSync({
+        activeApp: activeAppRef.current,
+        dialSensitivity: dialSensitivityRef.current,
+      });
+    })();
 
     // Initial discovery
     discoverDevices();
@@ -951,7 +985,7 @@ export function DevicesPage() {
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -10 }}
                     transition={{ duration: 0.1 }}
-                    className="absolute right-0 mt-2 w-48 bg-gray-900/40 backdrop-blur-md border border-white/5 rounded-xl shadow-2xl overflow-hidden z-50"
+                    className="absolute right-0 mt-2 w-56 bg-gray-900/90 backdrop-blur-md border border-white/10 rounded-xl shadow-2xl overflow-hidden z-50"
                   >
                     <div className="py-1">
                       {/* Import/Export Buttons */}
@@ -979,6 +1013,44 @@ export function DevicesPage() {
                           Export
                         </button>
                       </div>
+                      <div className="border-t border-white/10 my-1"></div>
+                      <button
+                        onClick={async () => {
+                          const next = !daemonEnabled;
+                          setDaemonEnabled(next);
+                          try {
+                            const status = await updateDaemonEnabled(next);
+                            setDaemonEnabled(status.enabled);
+                            scheduleDaemonStateSync({
+                              activeApp: activeAppRef.current,
+                              dialSensitivity: dialSensitivityRef.current,
+                              enabled: status.enabled,
+                            });
+                          } catch (err) {
+                            console.error("Failed to toggle background daemon:", err);
+                            setDaemonEnabled(!next);
+                          }
+                        }}
+                        className="w-full px-3 py-2.5 flex items-center justify-between text-left hover:bg-white/5 transition-colors"
+                      >
+                        <div>
+                          <div className="text-xs font-semibold text-gray-200 normal-case tracking-normal">
+                            Background Daemon
+                          </div>
+                          <div className="text-[10px] text-gray-400 normal-case tracking-normal">
+                            Keep active after closing
+                          </div>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            daemonEnabled
+                              ? "bg-cyan-500/20 text-cyan-300 border border-cyan-400/40"
+                              : "bg-white/5 text-gray-400 border border-white/10"
+                          }`}
+                        >
+                          {daemonEnabled ? "ON" : "OFF"}
+                        </span>
+                      </button>
                     </div>
                   </motion.div>
                 )}

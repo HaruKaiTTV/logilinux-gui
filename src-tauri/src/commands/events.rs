@@ -1,6 +1,25 @@
 use crate::logilinux;
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::thread::JoinHandle;
 use tauri::{AppHandle, Emitter};
+
+static MONITOR_RUNNING: AtomicBool = AtomicBool::new(false);
+
+fn monitor_thread_slot() -> &'static Mutex<Option<JoinHandle<()>>> {
+    static SLOT: OnceLock<Mutex<Option<JoinHandle<()>>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
+pub fn stop_monitoring_sync() {
+    MONITOR_RUNNING.store(false, Ordering::SeqCst);
+    if let Ok(mut slot) = monitor_thread_slot().lock() {
+        if let Some(handle) = slot.take() {
+            let _ = handle.join();
+        }
+    }
+}
 
 struct EventCallbackContext {
     app: AppHandle,
@@ -19,11 +38,15 @@ pub enum DeviceEvent {
 
 #[tauri::command]
 pub async fn start_device_monitoring(app: AppHandle) -> Result<(), String> {
-    std::thread::spawn(move || {
+    if MONITOR_RUNNING.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+
+    let handle = std::thread::spawn(move || {
         let mut monitored_devices: std::collections::HashMap<String, logilinux::Device> =
             std::collections::HashMap::new();
 
-        loop {
+        while MONITOR_RUNNING.load(Ordering::SeqCst) {
             let lib = match logilinux::Library::new() {
                 Ok(l) => l,
                 Err(e) => {
@@ -278,14 +301,29 @@ pub async fn start_device_monitoring(app: AppHandle) -> Result<(), String> {
                 std::mem::forget(lib);
             }
 
-            std::thread::sleep(std::time::Duration::from_secs(2));
+            for _ in 0..20 {
+                if !MONITOR_RUNNING.load(Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+
+        for (_, device) in monitored_devices.drain() {
+            device.grab_exclusive(false);
+            device.stop_monitoring();
         }
     });
+
+    if let Ok(mut slot) = monitor_thread_slot().lock() {
+        *slot = Some(handle);
+    }
 
     Ok(())
 }
 
 #[tauri::command]
 pub async fn stop_device_monitoring() -> Result<(), String> {
+    stop_monitoring_sync();
     Ok(())
 }
